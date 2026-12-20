@@ -3,11 +3,18 @@ package com.socialdl.app.ui
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.socialdl.app.data.AppLanguage
+import com.socialdl.app.data.AppSettings
 import com.socialdl.app.data.DownloadItem
 import com.socialdl.app.data.HistoryStore
 import com.socialdl.app.data.QualityOption
+import com.socialdl.app.data.SettingsStore
 import com.socialdl.app.data.SocialPlatform
+import com.socialdl.app.data.ThemeMode
+import com.socialdl.app.data.ThemePalette
 import com.socialdl.app.engine.VideoDownloader
+import com.socialdl.app.ui.i18n.AppStrings
+import com.socialdl.app.ui.i18n.stringsFor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -26,30 +33,54 @@ data class MainUiState(
     val statusText: String = "",
     val isUpdatingEngine: Boolean = false,
     val history: List<DownloadItem> = emptyList(),
+    val searchQuery: String = "",
+    val platformFilter: SocialPlatform? = null,
+    val settings: AppSettings = AppSettings(),
+    val showSettingsDialog: Boolean = false,
     val snackbarMessage: String? = null
-)
+) {
+    val filteredHistory: List<DownloadItem>
+        get() {
+            val q = searchQuery.trim().lowercase()
+            return history.filter { item ->
+                val matchesPlatform = platformFilter == null || item.platform == platformFilter
+                val matchesQuery = q.isEmpty() ||
+                    item.title.lowercase().contains(q) ||
+                    item.fileName.lowercase().contains(q) ||
+                    item.qualityLabel.lowercase().contains(q) ||
+                    item.platform.displayName.lowercase().contains(q)
+                matchesPlatform && matchesQuery
+            }
+        }
+}
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val historyStore = HistoryStore(application)
+    private val settingsStore = SettingsStore(application)
     private val downloader = VideoDownloader(application)
 
     private val _uiState = MutableStateFlow(
-        MainUiState(history = historyStore.loadAll())
+        MainUiState(
+            history = historyStore.loadAll(),
+            settings = settingsStore.load()
+        )
     )
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
 
     private var downloadJob: Job? = null
 
+    private fun currentStrings(): AppStrings = stringsFor(_uiState.value.settings.language)
+
     init {
         viewModelScope.launch {
             _uiState.update { it.copy(isUpdatingEngine = true) }
             try {
-                val message = downloader.autoUpdateIfNeeded()
+                val updated = downloader.autoUpdateIfNeeded() != null
                 _uiState.update {
                     it.copy(
                         isUpdatingEngine = false,
-                        snackbarMessage = message ?: it.snackbarMessage
+                        snackbarMessage = if (updated) currentStrings().statusUpdatedAuto else it.snackbarMessage
                     )
                 }
             } catch (_: Exception) {
@@ -76,7 +107,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 detectedPlatform = downloader.extractUrl(extracted)?.let { url ->
                     SocialPlatform.detect(url)
                 },
-                snackbarMessage = "Paylaşılan bağlantı eklendi. Kalite seçip İndir'e dokunabilirsin."
+                snackbarMessage = currentStrings().snackbarSharedAdded
             )
         }
     }
@@ -85,14 +116,49 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(selectedQuality = quality) }
     }
 
+    fun onSearchQueryChanged(query: String) {
+        _uiState.update { it.copy(searchQuery = query) }
+    }
+
+    fun onPlatformFilterSelected(platform: SocialPlatform?) {
+        _uiState.update { it.copy(platformFilter = platform) }
+    }
+
+    fun openSettings() {
+        _uiState.update { it.copy(showSettingsDialog = true) }
+    }
+
+    fun closeSettings() {
+        _uiState.update { it.copy(showSettingsDialog = false) }
+    }
+
+    fun onLanguageSelected(language: AppLanguage) {
+        val updated = _uiState.value.settings.copy(language = language)
+        settingsStore.save(updated)
+        _uiState.update { it.copy(settings = updated) }
+    }
+
+    fun onThemeModeSelected(mode: ThemeMode) {
+        val updated = _uiState.value.settings.copy(themeMode = mode)
+        settingsStore.save(updated)
+        _uiState.update { it.copy(settings = updated) }
+    }
+
+    fun onThemePaletteSelected(palette: ThemePalette) {
+        val updated = _uiState.value.settings.copy(themePalette = palette)
+        settingsStore.save(updated)
+        _uiState.update { it.copy(settings = updated) }
+    }
+
     fun startDownload() {
         val current = _uiState.value
         if (current.isDownloading) return
 
+        val strings = currentStrings()
         val url = downloader.extractUrl(current.urlInput)
         if (url == null) {
             _uiState.update {
-                it.copy(snackbarMessage = "Lütfen geçerli bir Instagram, X veya TikTok bağlantısı yapıştır.")
+                it.copy(snackbarMessage = strings.snackbarInvalidLink)
             }
             return
         }
@@ -103,7 +169,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     isDownloading = true,
                     progressPercent = 0f,
                     etaSeconds = -1L,
-                    statusText = "İndirme başlatılıyor..."
+                    statusText = strings.statusStarting
                 )
             }
 
@@ -131,7 +197,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         urlInput = "",
                         detectedPlatform = null,
                         history = updatedHistory,
-                        snackbarMessage = "Galeriye kaydedildi: ${item.fileName}"
+                        snackbarMessage = "${currentStrings().snackbarSavedToGallery}: ${item.fileName}"
                     )
                 }
             } catch (_: CancellationException) {
@@ -139,16 +205,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     it.copy(
                         isDownloading = false,
                         statusText = "",
-                        snackbarMessage = "İndirme iptal edildi."
+                        snackbarMessage = currentStrings().snackbarCancelled
                     )
                 }
             } catch (e: Exception) {
-                val msg = e.localizedMessage?.take(140) ?: "Bilinmeyen hata oluştu."
+                val msg = e.localizedMessage?.take(140) ?: "Error"
                 _uiState.update {
                     it.copy(
                         isDownloading = false,
                         statusText = "",
-                        snackbarMessage = "İndirme başarısız: $msg"
+                        snackbarMessage = "${currentStrings().snackbarFailedPrefix}: $msg"
                     )
                 }
             }
@@ -167,22 +233,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update {
                 it.copy(
                     isUpdatingEngine = true,
-                    snackbarMessage = "yt-dlp güncellemeleri kontrol ediliyor..."
+                    snackbarMessage = currentStrings().snackbarCheckingUpdates
                 )
             }
             try {
-                val resultMessage = downloader.updateEngine()
+                val rawResult = downloader.updateEngine()
+                val strings = currentStrings()
+                val localized = when {
+                    rawResult.contains("başarıyla") -> strings.statusUpdatedManual
+                    rawResult.contains("zaten") -> strings.statusAlreadyUpToDate
+                    else -> rawResult
+                }
                 _uiState.update {
                     it.copy(
                         isUpdatingEngine = false,
-                        snackbarMessage = resultMessage
+                        snackbarMessage = localized
                     )
                 }
             } catch (e: Exception) {
                 _uiState.update {
                     it.copy(
                         isUpdatingEngine = false,
-                        snackbarMessage = "Güncelleme hatası: ${e.localizedMessage ?: "Bağlantı sorunu"}"
+                        snackbarMessage = "${currentStrings().snackbarUpdateErrorPrefix}: ${e.localizedMessage ?: ""}"
                     )
                 }
             }
@@ -199,7 +271,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update {
             it.copy(
                 history = updated,
-                snackbarMessage = "İndirme geçmişi temizlendi."
+                searchQuery = "",
+                platformFilter = null,
+                snackbarMessage = currentStrings().snackbarHistoryCleared
             )
         }
     }

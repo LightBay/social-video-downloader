@@ -12,10 +12,18 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.socialdl.app.data.AppLanguage
 import com.socialdl.app.data.DownloadItem
 import com.socialdl.app.ui.MainScreen
 import com.socialdl.app.ui.MainViewModel
+import com.socialdl.app.ui.i18n.LocalAppStrings
+import com.socialdl.app.ui.i18n.stringsFor
 import com.socialdl.app.ui.theme.SocialDownloaderTheme
 
 class MainActivity : ComponentActivity() {
@@ -28,7 +36,7 @@ class MainActivity : ComponentActivity() {
         if (!granted) {
             Toast.makeText(
                 this,
-                "Videoları galeriye kaydetmek için depolama izni gerekiyor.",
+                "Storage permission is required to save media to Gallery.",
                 Toast.LENGTH_LONG
             ).show()
         }
@@ -42,11 +50,28 @@ class MainActivity : ComponentActivity() {
         handleShareIntent(intent)
 
         setContent {
-            SocialDownloaderTheme {
-                MainScreen(
-                    viewModel = viewModel,
-                    onOpenMedia = ::openDownloadedMedia
-                )
+            val state by viewModel.uiState.collectAsStateWithLifecycle()
+            val settings = state.settings
+            val strings = stringsFor(settings.language)
+            val layoutDirection = if (settings.language == AppLanguage.AR) {
+                LayoutDirection.Rtl
+            } else {
+                LayoutDirection.Ltr
+            }
+
+            SocialDownloaderTheme(
+                themeMode = settings.themeMode,
+                themePalette = settings.themePalette
+            ) {
+                CompositionLocalProvider(
+                    LocalAppStrings provides strings,
+                    LocalLayoutDirection provides layoutDirection
+                ) {
+                    MainScreen(
+                        viewModel = viewModel,
+                        onOpenMedia = ::openDownloadedMedia
+                    )
+                }
             }
         }
     }
@@ -77,7 +102,7 @@ class MainActivity : ComponentActivity() {
         } catch (_: Exception) {
             Toast.makeText(
                 this,
-                "Bu dosyayı açabilecek bir oynatıcı bulunamadı.",
+                "No media player found for this file.",
                 Toast.LENGTH_SHORT
             ).show()
         }

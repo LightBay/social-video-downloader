@@ -1,7 +1,9 @@
 package com.socialdl.app.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -16,6 +18,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.Clear
@@ -23,8 +28,11 @@ import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.PlayCircleOutline
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.SystemUpdateAlt
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.CardDefaults
@@ -32,6 +40,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -51,13 +60,21 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.socialdl.app.data.AppLanguage
+import com.socialdl.app.data.AppSettings
 import com.socialdl.app.data.DownloadItem
 import com.socialdl.app.data.QualityOption
+import com.socialdl.app.data.SocialPlatform
+import com.socialdl.app.data.ThemeMode
+import com.socialdl.app.data.ThemePalette
+import com.socialdl.app.ui.i18n.LocalAppStrings
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -69,6 +86,7 @@ fun MainScreen(
     onOpenMedia: (DownloadItem) -> Unit
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val strings = LocalAppStrings.current
     val snackbarHostState = remember { SnackbarHostState() }
     val clipboard = LocalClipboardManager.current
 
@@ -78,6 +96,16 @@ fun MainScreen(
             snackbarHostState.showSnackbar(message)
             viewModel.consumeSnackbar()
         }
+    }
+
+    if (state.showSettingsDialog) {
+        SettingsDialog(
+            settings = state.settings,
+            onLanguageSelected = viewModel::onLanguageSelected,
+            onThemeModeSelected = viewModel::onThemeModeSelected,
+            onThemePaletteSelected = viewModel::onThemePaletteSelected,
+            onDismiss = viewModel::closeSettings
+        )
     }
 
     Scaffold(
@@ -109,21 +137,29 @@ fun MainScreen(
                         } else {
                             Icon(
                                 imageVector = Icons.Rounded.SystemUpdateAlt,
-                                contentDescription = "yt-dlp Motorunu Güncelle"
+                                contentDescription = strings.updateEngineDesc
                             )
                         }
+                    }
+                    IconButton(onClick = { viewModel.openSettings() }) {
+                        Icon(
+                            imageVector = Icons.Rounded.Settings,
+                            contentDescription = strings.settingsTitle
+                        )
                     }
                 }
             )
         },
         snackbarHost = { SnackbarHost(snackbarHostState) }
     ) { innerPadding ->
+        val filteredItems = state.filteredHistory
+
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding),
             contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             item {
                 ElevatedCard(
@@ -142,7 +178,7 @@ fun MainScreen(
                             value = state.urlInput,
                             onValueChange = viewModel::onUrlChanged,
                             modifier = Modifier.fillMaxWidth(),
-                            label = { Text("Video bağlantısı") },
+                            label = { Text(strings.videoLinkLabel) },
                             placeholder = { Text("https://www.instagram.com/reel/...") },
                             singleLine = true,
                             enabled = !state.isDownloading,
@@ -151,7 +187,7 @@ fun MainScreen(
                                     IconButton(onClick = { viewModel.onUrlChanged("") }) {
                                         Icon(
                                             imageVector = Icons.Rounded.Clear,
-                                            contentDescription = "Temizle"
+                                            contentDescription = strings.clearContentDesc
                                         )
                                     }
                                 } else {
@@ -165,7 +201,7 @@ fun MainScreen(
                                     ) {
                                         Icon(
                                             imageVector = Icons.Rounded.ContentPaste,
-                                            contentDescription = "Yapıştır"
+                                            contentDescription = strings.pasteContentDesc
                                         )
                                     }
                                 }
@@ -176,13 +212,15 @@ fun MainScreen(
                             AssistChip(
                                 onClick = {},
                                 label = {
-                                    Text("Algılanan platform: ${state.detectedPlatform!!.displayName}")
+                                    Text(
+                                        "${strings.detectedPlatformPrefix}: ${strings.platformLabel(state.detectedPlatform!!)}"
+                                    )
                                 }
                             )
                         }
 
                         Text(
-                            text = "Kalite / Format",
+                            text = strings.qualityFormatTitle,
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -196,7 +234,7 @@ fun MainScreen(
                                     selected = state.selectedQuality == option,
                                     onClick = { viewModel.onQualitySelected(option) },
                                     enabled = !state.isDownloading,
-                                    label = { Text(option.label) }
+                                    label = { Text(strings.qualityLabel(option)) }
                                 )
                             }
                         }
@@ -218,7 +256,7 @@ fun MainScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = state.statusText.ifBlank { "İndiriliyor..." },
+                                    text = state.statusText.ifBlank { strings.downloadingDefault },
                                     style = MaterialTheme.typography.bodySmall,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
@@ -227,7 +265,7 @@ fun MainScreen(
                                 if (state.etaSeconds > 0) {
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text(
-                                        text = "Kalan: ${state.etaSeconds}sn",
+                                        text = "${strings.remainingPrefix}: ${state.etaSeconds}s",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.primary
                                     )
@@ -238,7 +276,7 @@ fun MainScreen(
                                 onClick = { viewModel.cancelDownload() },
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                Text("İndirmeyi İptal Et")
+                                Text(strings.cancelDownloadButton)
                             }
                         } else {
                             Button(
@@ -252,7 +290,7 @@ fun MainScreen(
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
-                                Text("İndir ve Galeriye Kaydet")
+                                Text(strings.downloadAndSaveButton)
                             }
                         }
                     }
@@ -266,13 +304,68 @@ fun MainScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "İndirme Geçmişi (${state.history.size})",
+                        text = "${strings.historyTitle} (${state.history.size})",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold
                     )
                     if (state.history.isNotEmpty()) {
                         TextButton(onClick = { viewModel.clearHistory() }) {
-                            Text("Temizle")
+                            Text(strings.clearAllButton)
+                        }
+                    }
+                }
+            }
+
+            if (state.history.isNotEmpty()) {
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = state.searchQuery,
+                            onValueChange = viewModel::onSearchQueryChanged,
+                            modifier = Modifier.fillMaxWidth(),
+                            placeholder = { Text(strings.searchHistoryPlaceholder) },
+                            singleLine = true,
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.Search,
+                                    contentDescription = null
+                                )
+                            },
+                            trailingIcon = {
+                                if (state.searchQuery.isNotEmpty()) {
+                                    IconButton(onClick = { viewModel.onSearchQueryChanged("") }) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Clear,
+                                            contentDescription = strings.clearContentDesc
+                                        )
+                                    }
+                                }
+                            }
+                        )
+
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            FilterChip(
+                                selected = state.platformFilter == null,
+                                onClick = { viewModel.onPlatformFilterSelected(null) },
+                                label = { Text(strings.allFilter) }
+                            )
+                            listOf(
+                                SocialPlatform.INSTAGRAM,
+                                SocialPlatform.TWITTER,
+                                SocialPlatform.TIKTOK
+                            ).forEach { platform ->
+                                FilterChip(
+                                    selected = state.platformFilter == platform,
+                                    onClick = {
+                                        val next = if (state.platformFilter == platform) null else platform
+                                        viewModel.onPlatformFilterSelected(next)
+                                    },
+                                    label = { Text(strings.platformLabel(platform)) }
+                                )
+                            }
                         }
                     }
                 }
@@ -296,15 +389,30 @@ fun MainScreen(
                             )
                             Spacer(modifier = Modifier.width(12.dp))
                             Text(
-                                text = "İpucu: Instagram, X veya TikTok'ta bir videonun Paylaş butonuna basıp SocialDL'yi seçerek bağlantıyı tek dokunuşla buraya aktarabilirsin.",
+                                text = strings.shareTipText,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
                 }
+            } else if (filteredItems.isEmpty()) {
+                item {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = MaterialTheme.shapes.medium,
+                        tonalElevation = 1.dp
+                    ) {
+                        Text(
+                            text = strings.noSearchResults,
+                            modifier = Modifier.padding(16.dp),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
             } else {
-                items(state.history, key = { it.id }) { item ->
+                items(filteredItems, key = { it.id }) { item ->
                     HistoryItemCard(
                         item = item,
                         onOpen = { onOpenMedia(item) },
@@ -316,12 +424,114 @@ fun MainScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SettingsDialog(
+    settings: AppSettings,
+    onLanguageSelected: (AppLanguage) -> Unit,
+    onThemeModeSelected: (ThemeMode) -> Unit,
+    onThemePaletteSelected: (ThemePalette) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val strings = LocalAppStrings.current
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = strings.settingsTitle,
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = strings.themeModeSection,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    ThemeMode.entries.forEach { mode ->
+                        FilterChip(
+                            selected = settings.themeMode == mode,
+                            onClick = { onThemeModeSelected(mode) },
+                            label = { Text(strings.themeModeLabel(mode)) }
+                        )
+                    }
+                }
+
+                HorizontalDivider()
+
+                Text(
+                    text = strings.colorPaletteSection,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    ThemePalette.entries.forEach { palette ->
+                        FilterChip(
+                            selected = settings.themePalette == palette,
+                            onClick = { onThemePaletteSelected(palette) },
+                            leadingIcon = {
+                                Box(
+                                    modifier = Modifier
+                                        .size(12.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(palette.previewHex))
+                                )
+                            },
+                            label = { Text(strings.paletteLabel(palette)) }
+                        )
+                    }
+                }
+
+                HorizontalDivider()
+
+                Text(
+                    text = strings.languageSection,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    AppLanguage.entries.forEach { lang ->
+                        FilterChip(
+                            selected = settings.language == lang,
+                            onClick = { onLanguageSelected(lang) },
+                            label = { Text(lang.nativeName) }
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(strings.closeButton)
+            }
+        }
+    )
+}
+
 @Composable
 private fun HistoryItemCard(
     item: DownloadItem,
     onOpen: () -> Unit,
     onDelete: () -> Unit
 ) {
+    val strings = LocalAppStrings.current
     val isAudio = item.mimeType.startsWith("audio/")
     ElevatedCard(
         modifier = Modifier
@@ -351,7 +561,7 @@ private fun HistoryItemCard(
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "${item.platform.displayName} • ${item.qualityLabel} • ${formatSize(item.fileSizeBytes)} • ${formatDate(item.timestampMs)}",
+                    text = "${strings.platformLabel(item.platform)} • ${item.qualityLabel} • ${formatSize(item.fileSizeBytes)} • ${formatDate(item.timestampMs)}",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -361,7 +571,7 @@ private fun HistoryItemCard(
             IconButton(onClick = onDelete) {
                 Icon(
                     imageVector = Icons.Rounded.DeleteOutline,
-                    contentDescription = "Geçmişten sil",
+                    contentDescription = strings.deleteFromHistoryDesc,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
