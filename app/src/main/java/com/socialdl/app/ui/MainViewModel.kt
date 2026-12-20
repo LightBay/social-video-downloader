@@ -41,6 +41,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private var downloadJob: Job? = null
 
+    init {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isUpdatingEngine = true) }
+            try {
+                val message = downloader.autoUpdateIfNeeded()
+                _uiState.update {
+                    it.copy(
+                        isUpdatingEngine = false,
+                        snackbarMessage = message ?: it.snackbarMessage
+                    )
+                }
+            } catch (_: Exception) {
+                _uiState.update { it.copy(isUpdatingEngine = false) }
+            }
+        }
+    }
+
     fun onUrlChanged(newValue: String) {
         val extracted = downloader.extractUrl(newValue)
         _uiState.update {

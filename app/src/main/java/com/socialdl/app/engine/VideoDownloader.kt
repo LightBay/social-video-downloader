@@ -143,6 +143,7 @@ class VideoDownloader(private val context: Context) {
             throw IllegalStateException("İndirme motoru hazır değil.")
         }
         val status = YoutubeDL.getInstance().updateYoutubeDL(context)
+        markUpdatedNow()
         when (status) {
             YoutubeDL.UpdateStatus.DONE -> "yt-dlp başarıyla güncellendi!"
             YoutubeDL.UpdateStatus.ALREADY_UP_TO_DATE -> "yt-dlp zaten en güncel sürümde."
@@ -150,7 +151,35 @@ class VideoDownloader(private val context: Context) {
         }
     }
 
+    suspend fun autoUpdateIfNeeded(): String? = withContext(Dispatchers.IO) {
+        val prefs = context.getSharedPreferences(PREFS_ENGINE, Context.MODE_PRIVATE)
+        val lastCheck = prefs.getLong(KEY_LAST_UPDATE_MS, 0L)
+        val now = System.currentTimeMillis()
+        if (now - lastCheck < UPDATE_INTERVAL_MS) return@withContext null
+
+        val initResult = SocialDownloaderApp.engineInitResult.await()
+        if (initResult.isFailure) return@withContext null
+
+        val status = YoutubeDL.getInstance().updateYoutubeDL(context)
+        markUpdatedNow()
+        if (status == YoutubeDL.UpdateStatus.DONE) {
+            "yt-dlp otomatik olarak son sürüme güncellendi!"
+        } else {
+            null
+        }
+    }
+
+    private fun markUpdatedNow() {
+        context.getSharedPreferences(PREFS_ENGINE, Context.MODE_PRIVATE)
+            .edit()
+            .putLong(KEY_LAST_UPDATE_MS, System.currentTimeMillis())
+            .apply()
+    }
+
     companion object {
         private val URL_REGEX = Regex("https?://\\S+", RegexOption.IGNORE_CASE)
+        private const val PREFS_ENGINE = "social_dl_engine"
+        private const val KEY_LAST_UPDATE_MS = "last_ytdlp_update_ms"
+        private const val UPDATE_INTERVAL_MS = 24L * 60L * 60L * 1000L
     }
 }
