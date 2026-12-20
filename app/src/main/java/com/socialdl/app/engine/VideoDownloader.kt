@@ -59,15 +59,15 @@ class VideoDownloader(private val context: Context) {
 
                 when (quality) {
                     QualityOption.BEST -> {
-                        addOption("-f", "bv*+ba/b")
+                        addOption("-f", "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b")
                         addOption("--merge-output-format", "mp4")
                     }
                     QualityOption.P1080 -> {
-                        addOption("-f", "bv*[height<=1080]+ba/b[height<=1080]/b")
+                        addOption("-f", "bv*[height<=1080][ext=mp4]+ba[ext=m4a]/b[height<=1080][ext=mp4]/bv*[height<=1080]+ba/b")
                         addOption("--merge-output-format", "mp4")
                     }
                     QualityOption.P720 -> {
-                        addOption("-f", "bv*[height<=720]+ba/b[height<=720]/b")
+                        addOption("-f", "bv*[height<=720][ext=mp4]+ba[ext=m4a]/b[height<=720][ext=mp4]/bv*[height<=720]+ba/b")
                         addOption("--merge-output-format", "mp4")
                     }
                     QualityOption.AUDIO_MP3 -> {

@@ -3,8 +3,12 @@ name: Build Android APK
 on:
   push:
     branches: [ main, master ]
+    paths-ignore:
+      - 'README.md'
   pull_request:
     branches: [ main, master ]
+    paths-ignore:
+      - 'README.md'
   workflow_dispatch:
 
 jobs:
@@ -26,12 +30,40 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Build Debug APK
-        run: gradle assembleDebug --stacktrace
+      - name: Build Release APK (arm64-v8a)
+        run: gradle assembleRelease --stacktrace
 
-      - name: Upload APK artifact
+      - name: Sign Release APK
+        run: |
+          keytool -genkeypair -v \
+            -keystore release.jks \
+            -storepass socialdl123 \
+            -keypass socialdl123 \
+            -alias socialdl \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 10000 \
+            -dname "CN=SocialDL, OU=Personal, O=SocialDL, L=Istanbul, S=TR, C=TR"
+
+          ANDROID_SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          BUILD_TOOLS_DIR=$(ls -d "$ANDROID_SDK/build-tools/"* | sort -V | tail -n 1)
+          "$BUILD_TOOLS_DIR/zipalign" -v -p 4 \
+            app/build/outputs/apk/release/app-release-unsigned.apk \
+            app/build/outputs/apk/release/SocialDL-aligned.apk
+
+          "$BUILD_TOOLS_DIR/apksigner" sign \
+            --ks release.jks \
+            --ks-key-alias socialdl \
+            --ks-pass pass:socialdl123 \
+            --key-pass pass:socialdl123 \
+            --out app/build/outputs/apk/release/SocialDL-arm64.apk \
+            app/build/outputs/apk/release/SocialDL-aligned.apk
+
+          "$BUILD_TOOLS_DIR/apksigner" verify --verbose app/build/outputs/apk/release/SocialDL-arm64.apk
+
+      - name: Upload Signed Release APK
         uses: actions/upload-artifact@v4
         with:
-          name: SocialVideoDownloader-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: SocialDL-arm64-apk
+          path: app/build/outputs/apk/release/SocialDL-arm64.apk
           retention-days: 30

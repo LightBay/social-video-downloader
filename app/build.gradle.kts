@@ -16,8 +16,8 @@ android {
         versionName = "1.0.0"
 
         ndk {
-            // Gerçek Android telefonlar için en yaygın mimariler (APK boyutunu makul tutar)
-            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+            // Modern 64-bit Android telefonlar (Samsung A51 dahil) için — APK boyutunu yarıya düşürür
+            abiFilters += listOf("arm64-v8a")
         }
     }
 
